@@ -960,6 +960,29 @@
       color: #fff;
     }
 
+    .w.left {
+      background: #f1f3f5;
+      opacity: .7;
+    }
+
+    .w.left .info > b {
+      color: #868e96;
+    }
+
+    .tag-left {
+      display: inline-block;
+      padding: 1px 8px;
+      border-radius: 10px;
+      background: #868e96;
+      color: #fff;
+      font-size: 12px;
+    }
+
+    .mini.lv {
+      margin-left: 4px;
+      color: #495057;
+    }
+
     .pendbar {
       border: 2px solid #f08c00;
       background: #fff9db;
@@ -1129,9 +1152,10 @@
     function nextWaiter() {
       let best = null;
       for (const id of S.onDuty) {            // onDuty 本身就是初始化顺序
-        if (S.records[id].training) continue;  // Training：不参与排序，只能由前台手动指派
-        const c = S.records[id].count;
-        if (best === null || c < S.records[best].count) best = id; // 严格小于 => 平局保留靠前者
+        const r = S.records[id];
+        if (r.training || r.left) continue;    // Training：不参与排序，只能由前台手动指派；离岗的人不参与
+        // 人数少的优先；平局时没有“回岗”过的人先，其次按上岗顺序靠前者（回岗的人在并列时排最后）
+        if (best === null || r.count < S.records[best].count || (r.count === S.records[best].count && (r.returned || 0) < (S.records[best].returned || 0))) best = id;
       }
       return best;
     }
@@ -1159,7 +1183,7 @@
     // 当前占位（未释放）的桌数
     const activeOf = id => S.records[id].items.filter(it => !it.released).length;
     // 共享桌只留记录，不计入人数；这里单独标出共享桌数量
-    const standings = () => S.onDuty.map(id => S.records[id].training ? `${wname(id)}(Training) ${S.records[id].items.length}桌/占位${activeOf(id)}` : `${wname(id)} ${S.records[id].count}人/${S.records[id].items.length}桌/占位${activeOf(id)}` + (sharedOf(id).length ? `(含共享${sharedOf(id).length}桌)` : '')).join(' | ');
+    const standings = () => S.onDuty.map(id => S.records[id].left ? `${wname(id)}(已离岗) ${S.records[id].count}人/${S.records[id].items.length}桌` : S.records[id].training ? `${wname(id)}(Training) ${S.records[id].items.length}桌/占位${activeOf(id)}` : `${wname(id)} ${S.records[id].count}人/${S.records[id].items.length}桌/占位${activeOf(id)}` + (sharedOf(id).length ? `(含共享${sharedOf(id).length}桌)` : '')).join(' | ');
     /* 每条日志记录操作人（前台 / 服务员名字）和操作设备的 IP 及大致位置。
        IP 和位置由浏览器向 ipwho.is 查询（按 IP 估算到城市级别，不是精确地址；查不到时只记操作人）；
        config.js 里设 logClientIp: false 可关闭。 */
@@ -1194,8 +1218,9 @@
         const sh = items.filter(it => it.shared).map(it => `${it.table}(${it.size}人${it.manual ? '，手动' : ''}${helpersOf(it).length ? '，辅助：' + helperNames(it) : ''})`).join('、');
         const helping = helpedBy(id).filter(x => pred(x.item)).map(x => `${x.item.table}(主：${wname(x.ownerId)})`).join('、');
         if (S.records[id].training) return `${i + 1}.${wname(id)}(Training，不参与排序、不计人数) ${items.length}桌，桌号：${items.map(it => `${it.table}(${it.size}人)`).join('、') || '无'}`;
-        const init = withInit ? (S.records[id].init || 0) : 0;
-        return `${i + 1}.${wname(id)} 共${n + init}人${init ? `（含初始${init}人）` : ''}，${items.length}桌，桌号：${tb}` + (sh ? `；共享桌(不计人数)：${sh}` : '') + (helping ? `；协助(辅助)：${helping}` : '');
+        const init = withInit ? (S.records[id].init || 0) : 0, fill = withInit ? (S.records[id].fill || 0) : 0;
+        const extra = [init && `初始${init}人`, fill && `回岗补齐${fill}人`].filter(Boolean).join('、');
+        return `${i + 1}.${wname(id)}${S.records[id].left ? '(已离岗)' : ''} 共${n + init + fill}人${extra ? `（含${extra}）` : ''}，${items.length}桌，桌号：${tb}` + (sh ? `；共享桌(不计人数)：${sh}` : '') + (helping ? `；协助(辅助)：${helping}` : '');
       }).join('；');
     }
     // 导出文本：按时间自动分成 上午班 / 晚班 两部分
@@ -1222,20 +1247,22 @@
     function recount() {
       for (const id in S.records) {
         const r = S.records[id];
-        r.count = r.training ? 0 : (r.init || 0) + r.items.reduce((n, it) => n + (it.shared ? 0 : it.size), 0);
+        r.count = r.training ? 0 : (r.init || 0) + (r.fill || 0) + r.items.reduce((n, it) => n + (it.shared ? 0 : it.size), 0);
       }
     }
     // 共享桌不计人数，按人数排序会一直落在同一个人身上；所以共享桌单独“顺位轮转”：
     // 在岗（非 Training）的服务员按上岗顺序，接在“上一个自动分配的共享桌”的服务员之后；还没有时从“下一位服务员”开始。
     // 手动指定的共享桌不改变这个顺位。由历史记录推出，所以撤销 / 重做自然正确。
     function nextSharedWaiter() {
-      const eligible = S.onDuty.filter(id => S.records[id] && !S.records[id].training);
-      if (!eligible.length) return null;
+      const order = S.onDuty.filter(id => S.records[id] && !S.records[id].training);      // 轮转顺序（离岗的人保留位置，轮到时跳过）
+      if (!order.some(id => !S.records[id].left)) return null;
       for (let i = S.history.length - 1; i >= 0; i--) {
         const f = findItem(S.history[i].id);
         if (f && f.item.shared && f.item.auto) {
-          const k = eligible.indexOf(f.waiterId);
-          return k < 0 ? nextWaiter() : eligible[(k + 1) % eligible.length];
+          const k = order.indexOf(f.waiterId);
+          if (k < 0) return nextWaiter();
+          for (let step = 1; step <= order.length; step++) { const c = order[(k + step) % order.length]; if (!S.records[c].left) return c; }
+          return nextWaiter();
         }
       }
       return nextWaiter();
@@ -1380,8 +1407,135 @@
       const list = pendingItems();
       if (!list.length) return '';
       return `<div class="card pendbar"><h3>📣 待通知服务员（${list.length}）${list.length > 1 ? '<button class="pall" onclick="ackAll()">全部已通知</button>' : ''}</h3>
-    ${list.map(({ it, wid }) => `<div class="prow"><span><b>${esc(it.table)}</b> · ${it.shared ? '共享桌' : it.size + '人'} → <b>${esc(wname(wid))}</b>${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}</span><button onclick="ackNotify('${it.id}')">已通知</button></div>`).join('')}
+    ${list.map(({ it, wid }) => `<div class="prow"><span><b>${esc(it.table)}</b> · ${it.shared ? '共享桌' : it.size + '人'} → <b>${esc(wname(holderOf(it, wid)))}</b>${holderOf(it, wid) !== wid ? `<small>（接手，原：${esc(wname(wid))}）</small>` : ''}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}</span><button onclick="ackNotify('${it.id}')">已通知</button></div>`).join('')}
   </div>`;
+    }
+    /* ---------- 离岗 / 回岗 ----------
+       服务员有事先走：前台在“今日服务情况”点“离岗”，records[id].left = 离岗时间。离岗的人变灰，不参与排序 /
+       共享桌轮转，也选不到；已服务的人数和桌数保留。他名下还在占位的桌要交给别人接手（item.cover = 接手的服务员），
+       人数仍记在原服务员名下，只是由接手的人负责（并提醒前台去通知 TA）。
+       回岗：前台选起始人数——拉平到当前在岗最低（默认）/ 保持原数 / 自定义；补的部分记在 records[id].fill（含回岗补齐），
+       不改真实服务人数。回岗过的人在人数并列时排在最后（records[id].returned）。 */
+    const leaveTargets = id => S.onDuty.filter(x => x !== id && S.records[x] && !S.records[x].training && !S.records[x].left);
+    const holderOf = (it, ownerId) => (it.cover && S.records[it.cover] ? it.cover : ownerId);
+    function coveredBy(id) {            // 别人名下、由我接手的占位桌
+      const out = [];
+      for (const wid in S.records) if (wid !== id) S.records[wid].items.forEach(it => { if (it.cover === id && !it.released) out.push({ item: it, ownerId: wid }); });
+      return out;
+    }
+    function heldItems(id) {            // 现在由我负责的占位桌：我自己的（没交给别人的）+ 我接手的
+      const own = (S.records[id] ? S.records[id].items : []).filter(it => !it.released && (!it.cover || it.cover === id)).map(item => ({ item, ownerId: id }));
+      return [...own, ...coveredBy(id)];
+    }
+    function openLeave(id) {
+      if (needAdmin()) return;
+      const r = S.records[id];
+      if (!r || r.left || ui.shuffling) return;
+      const ts = leaveTargets(id);
+      if (!ts.length) return alert('离岗后没有其他在岗的服务员，不能离岗');
+      const nx = nextWaiter();
+      ui.leave = { id, to: ts.includes(nx) ? nx : ts[0] };
+      render();
+    }
+    function leaveTo(x) { ui.leave.to = x; render(); }
+    function closeLeave() { ui.leave = null; render(); }
+    function doLeave() {
+      const L = ui.leave; if (!L || needAdmin()) return;
+      const id = L.id, r = S.records[id];
+      if (!r || r.left) return closeLeave();
+      const held = heldItems(id), to = L.to;
+      if (held.length && !leaveTargets(id).includes(to)) return alert('请选择接手的服务员');
+      pushUndo(`${wname(id)} 离岗`);
+      held.forEach(({ item, ownerId }) => {
+        if (to === ownerId) delete item.cover; else item.cover = to;
+        (S.pending = S.pending || {})[item.id] = true;               // 接手的人还不知道：提醒前台通知
+      });
+      for (const wid in S.records) S.records[wid].items.forEach(it => {   // 他不再做辅助
+        if (!it.released && it.helpers) { it.helpers = it.helpers.filter(h => h !== id); if (!it.helpers.length) delete it.helpers; }
+      });
+      r.left = Date.now();
+      addLog('leave', `${wname(id)} 离岗，不再参与排桌${held.length ? `；${held.map(h => h.item.table).join('、')} 交给 ${wname(to)} 接手` : ''}；下一位：${wname(nextWaiter())}`, true);
+      ui.leave = null;
+      save(); render();
+    }
+    function backBase(r) { return (r.init || 0) + r.items.reduce((n, it) => n + (it.shared ? 0 : it.size), 0); }
+    function backMin(id) {              // 其他在岗（非 Training、没离岗）服务员里最低的人数
+      const cs = S.onDuty.filter(x => x !== id && S.records[x] && !S.records[x].training && !S.records[x].left).map(x => S.records[x].count);
+      return cs.length ? Math.min(...cs) : null;
+    }
+    function backTarget() {             // 回岗后的起始人数
+      const B = ui.back, r = S.records[B.id], base = backBase(r), cur = r.count;
+      let T;
+      if (B.mode === 'keep') T = cur;
+      else if (B.mode === 'custom') { const n = parseInt(B.n, 10); T = n >= 0 ? n : null; }
+      else { const m = backMin(B.id); T = m === null ? cur : Math.max(cur, m); }
+      return T === null ? null : Math.max(T, base);
+    }
+    function openBack(id) {
+      if (needAdmin()) return;
+      const r = S.records[id];
+      if (!r || !r.left) return;
+      ui.back = { id, mode: 'min', n: '' };
+      render();
+    }
+    function closeBack() { ui.back = null; render(); }
+    function backMode(m) { ui.back.mode = m; render(); if (m === 'custom') { const el = document.getElementById('backNum'); if (el) el.focus(); } }
+    function backTyping(inp) {
+      const d = inp.value.replace(/\D/g, ''); if (d !== inp.value) inp.value = d;
+      ui.back.n = d;
+      const T = backTarget();
+      document.getElementById('backPreview').innerHTML = backPreviewText();
+      document.getElementById('backOk').disabled = T === null;
+    }
+    function backPreviewText() {
+      const B = ui.back, r = S.records[B.id];
+      if (r.training) return '';
+      const T = backTarget();
+      return T === null ? '请输入人数' : `回岗后起始人数：<b>${T} 人</b>${T > backBase(r) ? `（含回岗补齐 ${T - backBase(r)} 人，不改真实服务人数）` : ''}`;
+    }
+    function doBack() {
+      const B = ui.back; if (!B || needAdmin()) return;
+      const id = B.id, r = S.records[id];
+      if (!r || !r.left) return closeBack();
+      const T = r.training ? null : backTarget();
+      if (!r.training && T === null) return;
+      pushUndo(`${wname(id)} 回岗`);
+      const before = r.count;
+      if (!r.training) { const fill = T - backBase(r); if (fill > 0) r.fill = fill; else delete r.fill; }
+      delete r.left; r.returned = Date.now();
+      recount();
+      addLog('return', `${wname(id)} 回岗${r.training ? '（Training）' : `，人数 ${before} → ${r.count}（${B.mode === 'keep' ? '保持原数' : B.mode === 'custom' ? '手动设定' : '拉平到当前最低'}）`}；下一位：${wname(nextWaiter())}`, true);
+      ui.back = null;
+      save(); render();
+    }
+    function viewLeave() {
+      const L = ui.leave, id = L.id, held = heldItems(id), ts = leaveTargets(id);
+      return `<div class="mask" onclick="if(event.target===this)closeLeave()"><div class="modal">
+    <h3>${esc(wname(id))} 离岗</h3>
+    <div class="hint">离岗后不再参与排桌，已经服务的人数和桌数保留。以后可以在“今日服务情况”里点“回岗”。</div>
+    ${held.length ? `<div class="lbl">还有 ${held.length} 桌占位中，交给谁接手？</div>
+    <div>${held.map(({ item, ownerId }) => `<b>${esc(item.table)}</b> ${item.shared ? '共享桌' : item.size + '人'}${ownerId !== id ? `<small>（原：${esc(wname(ownerId))}）</small>` : ''}`).join('、')}</div>
+    <div class="quick targets">${ts.map(t => `<button class="${L.to === t ? 'sel' : ''}" onclick="leaveTo('${t}')">${esc(wname(t))}</button>`).join('')}</div>
+    <div class="hint">人数仍记在原服务员名下，只是由接手的人负责这些桌；会在顶部提醒你去通知 TA。</div>` : '<div class="hint" style="margin-top:8px">他名下没有占位中的桌。</div>'}
+    <div class="actions"><button class="btn gray" onclick="closeLeave()">取消</button><button class="btn" onclick="doLeave()">确认离岗</button></div>
+  </div></div>`;
+    }
+    function viewBack() {
+      const B = ui.back, id = B.id, r = S.records[id], m = backMin(id);
+      if (!r) { ui.back = null; return ''; }
+      return `<div class="mask" onclick="if(event.target===this)closeBack()"><div class="modal">
+    <h3>${esc(wname(id))} 回岗</h3>
+    ${r.training ? '<div class="hint">Training：回岗后仍由前台手动指派，不计人数。</div>' : `<div class="hint">离岗期间别人多服务了人数，回岗后从哪个人数开始排？当前他是 <b>${r.count} 人</b>，其他在岗最低 <b>${m === null ? '-' : m} 人</b>。</div>
+    <div class="quick targets">
+      <button class="${B.mode === 'min' ? 'sel' : ''}" onclick="backMode('min')">拉平到当前最低</button>
+      <button class="${B.mode === 'keep' ? 'sel' : ''}" onclick="backMode('keep')">保持原数</button>
+      <button class="${B.mode === 'custom' ? 'sel' : ''}" onclick="backMode('custom')">自定义</button>
+    </div>
+    ${B.mode === 'custom' ? `<div style="margin:6px 0"><input id="backNum" class="num" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" placeholder="人数" value="${esc(B.n)}" oninput="backTyping(this)"></div>` : ''}
+    <div class="hint" id="backPreview" style="color:#1971c2">${backPreviewText()}</div>
+    <div class="hint">回岗的人在人数并列时排在最后，让一直在岗的人先接。</div>`}
+    <div class="actions"><button class="btn gray" onclick="closeBack()">取消</button><button class="btn" id="backOk" onclick="doBack()" ${!r.training && backTarget() === null ? 'disabled' : ''}>确认回岗</button></div>
+  </div></div>`;
     }
     function openRelease(code) { ui.release = code; render(); }
     function closeRelease() { ui.release = null; render(); }
@@ -1408,7 +1562,7 @@
       const it = f.item;
       return `<div class="mask" onclick="if(event.target===this)closeRelease()"><div class="modal">
     <h3>释放占位 · ${esc(code)}</h3>
-    <div class="hint">${helpersOf(it).length ? '主服务员' : '服务员'}：<b>${esc(wname(f.waiterId))}</b>${helpersOf(it).length ? `　辅助：<b>${esc(helperNames(it))}</b>` : ''}</div>
+    <div class="hint">${helpersOf(it).length ? '主服务员' : '服务员'}：<b>${esc(wname(holderOf(it, f.waiterId)))}</b>${holderOf(it, f.waiterId) !== f.waiterId ? `（接手，原：${esc(wname(f.waiterId))}）` : ''}${helpersOf(it).length ? `　辅助：<b>${esc(helperNames(it))}</b>` : ''}</div>
     <div class="lbl">入座信息</div>
     <div>${it.shared ? `${shareLabel(it)} ${it.size} 人（不计人数）` : `${it.size} 人`} · 入座 ${fmtTime(it.t)}</div>
     ${admin && pendingOf(it) ? `<div class="hint" style="margin-top:10px;color:#9c5a00;font-weight:600">📣 还没通知服务员 <button class="mini" style="color:#9c5a00" onclick="ackNotify('${it.id}'); closeRelease()">已通知</button></div>` : ''}
@@ -1508,6 +1662,8 @@
       if (ui.login) return viewLogin();
       if (needPick()) return viewPick();
       if (ui.alert && !admin) return viewAlert();
+      if (ui.leave) return viewLeave();
+      if (ui.back) return viewBack();
       if (ui.release) return viewRelease();
       const e = ui.edit;
       if (!e) return '';
@@ -1530,9 +1686,9 @@
     </div>
     <label class="manual"><input type="checkbox" ${e.manual || isShared(e.size) ? 'checked' : ''} ${isShared(e.size) ? 'disabled' : ''} onchange="editManual(this.checked)"> 设为共享桌（只记桌号，不计人数）${isShared(e.size) ? `<small style="color:var(--mute)">人数 ≥ ${SHARE_THRESHOLD + 1}，自动选中</small>` : ''}</label>
     ${calcShared(e.size, e.manual) ? `<div class="lbl">主服务员（共享桌可手动指定）</div>
-    <div class="quick targets">${S.onDuty.filter(id => S.records[id]).map(id => `<button class="${e.waiterId === id ? 'sel' : ''}" onclick="editWaiter('${id}')">${esc(wname(id))}${S.records[id].training ? ' <small>Training</small>' : ''}</button>`).join('')}</div>
+    <div class="quick targets">${S.onDuty.filter(id => S.records[id] && (!S.records[id].left || id === e.waiterId)).map(id => `<button class="${e.waiterId === id ? 'sel' : ''}" onclick="editWaiter('${id}')">${esc(wname(id))}${S.records[id].training ? ' <small>Training</small>' : ''}</button>`).join('')}</div>
     <div class="lbl">辅助服务员（可多选，可不选；只做协助，不计人数）</div>
-    <div class="quick targets">${S.onDuty.filter(id => S.records[id] && id !== e.waiterId).map(id => `<button class="${(e.helpers || []).includes(id) ? 'sel' : ''}" onclick="editHelper('${id}')">${esc(wname(id))}${S.records[id].training ? ' <small>Training</small>' : ''}</button>`).join('') || '<span class="hint">没有其他在岗服务员</span>'}</div>` : ''}
+    <div class="quick targets">${S.onDuty.filter(id => S.records[id] && !S.records[id].left && id !== e.waiterId).map(id => `<button class="${(e.helpers || []).includes(id) ? 'sel' : ''}" onclick="editHelper('${id}')">${esc(wname(id))}${S.records[id].training ? ' <small>Training</small>' : ''}</button>`).join('') || '<span class="hint">没有其他在岗服务员</span>'}</div>` : ''}
     <div class="hint" id="editHint" style="margin-top:8px">${editHint()}</div>
     <div class="actions">
       <button class="btn red" onclick="deleteEdit()" style="flex:0 0 auto">删除</button>
@@ -1576,16 +1732,16 @@
     function checkAlerts(silent) {
       const w = meWaiter();
       if (admin || !w) return;
-      const items = [...(S.records[w.id] || { items: [] }).items.map(it => ({ it, helper: false })), ...helpedBy(w.id).map(x => ({ it: x.item, helper: true, main: wname(x.ownerId) }))];
+      const items = [...(S.records[w.id] || { items: [] }).items.map(it => ({ it, helper: false })), ...helpedBy(w.id).map(x => ({ it: x.item, helper: true, main: wname(x.ownerId) })), ...coveredBy(w.id).map(x => ({ it: x.item, cover: true, main: wname(x.ownerId) }))];
       const all = loadSeen(), seen = all[me] || {}, next = {}, fresh = [];
-      items.forEach(({ it, helper, main }) => {
-        const s = itemSig(it) + (helper ? '|h' : ''); next[it.id] = s;
-        if (!silent && !it.released && seen[it.id] !== s) fresh.push({ table: it.table, size: it.size, shared: it.shared, manual: it.manual, t: it.t, upd: seen[it.id] !== undefined, helper, main });
+      items.forEach(({ it, helper, cover, main }) => {
+        const s = itemSig(it) + (helper ? '|h' : '') + (cover ? '|c' : ''); next[it.id] = s;
+        if (!silent && !it.released && seen[it.id] !== s) fresh.push({ table: it.table, size: it.size, shared: it.shared, manual: it.manual, t: it.t, upd: seen[it.id] !== undefined, helper, cover, main });
       });
       all[me] = next; localStorage.setItem(SEEN_KEY, JSON.stringify(all));
       if (fresh.length) pushAlert(fresh, w);
     }
-    const alertLine = a => `${a.helper ? '【辅助】' : ''}${a.table} · ${a.shared ? (a.manual ? '手动共享桌 ' : '共享桌 ') + a.size + ' 人（不计人数）' : a.size + ' 人'}${a.upd ? '（已修改）' : ''}`;
+    const alertLine = a => `${a.helper ? '【辅助】' : ''}${a.cover ? '【接手】' : ''}${a.table} · ${a.shared ? (a.manual ? '手动共享桌 ' : '共享桌 ') + a.size + ' 人（不计人数）' : a.size + ' 人'}${a.upd ? '（已修改）' : ''}`;
     function pushAlert(fresh, w) {
       ui.alert = { list: [...((ui.alert && ui.alert.list) || []), ...fresh] };
       const r = S.records[w.id], text = fresh.map(alertLine).join('；');
@@ -1616,7 +1772,7 @@
       const w = meWaiter(), r = w && S.records[w.id], list = ui.alert.list;
       return `<div class="mask"><div class="modal alert">
     <h3>🔔 ${esc(w ? w.name : '')}，你有新分配</h3>
-    ${list.map(a => `<div class="al ${a.shared ? 'share' : ''}"><b>${esc(a.table)}</b><span>${a.shared ? (a.manual ? '手动共享桌 ' : '共享桌 ') + a.size + ' 人<small>（不计人数）</small>' : a.size + ' 人'}${a.upd ? '<small>（已修改）</small>' : ''}${a.helper ? `<small>（你是辅助，主：${esc(a.main)}）</small>` : ''}</span><em>${fmtTime(a.t)}</em></div>`).join('')}
+    ${list.map(a => `<div class="al ${a.shared ? 'share' : ''}"><b>${esc(a.table)}</b><span>${a.shared ? (a.manual ? '手动共享桌 ' : '共享桌 ') + a.size + ' 人<small>（不计人数）</small>' : a.size + ' 人'}${a.upd ? '<small>（已修改）</small>' : ''}${a.helper ? `<small>（你是辅助，主：${esc(a.main)}）</small>` : ''}${a.cover ? `<small>（接手 ${esc(a.main)} 的桌）</small>` : ''}</span><em>${fmtTime(a.t)}</em></div>`).join('')}
     ${r ? `<div class="hint">${r.training ? `你是 Training（不计人数）· ${r.items.length} 桌 · 占位 ${activeOf(w.id)} 桌` : `你目前累计：${r.count} 人 · ${r.items.length} 桌 · 占位 ${activeOf(w.id)} 桌`}</div>` : ''}
     <div class="actions"><button class="btn" onclick="ackAlert()">我知道了</button></div>
   </div></div>`;
@@ -1925,14 +2081,14 @@
       }
       const nid = nextWaiter();
       const shared = ui.size > SHARE_THRESHOLD, manualOn = ui.manual;
-      const trainees = S.onDuty.filter(id => S.records[id] && S.records[id].training);
+      const trainees = S.onDuty.filter(id => S.records[id] && S.records[id].training && !S.records[id].left);
       const sharedNow = manualOn || shared;                                  // 共享桌：可以手动指定任意在岗服务员
       const autoId = sharedNow ? nextSharedWaiter() : nid;                   // 自动分配的服务员（共享桌按顺位轮转）
-      const normalTargets = sharedNow ? S.onDuty.filter(id => S.records[id] && !S.records[id].training && id !== autoId) : [];   // 共享桌可手动选择的正常服务员（剔除自动分配的那位）
+      const normalTargets = sharedNow ? S.onDuty.filter(id => S.records[id] && !S.records[id].training && !S.records[id].left && id !== autoId) : [];   // 共享桌可手动选择的正常服务员（剔除自动分配的那位）
       const targets = [...normalTargets, ...trainees];                       // Training 和正常服务员放在同一行，按钮颜色区分
       const tgt = targets.includes(ui.target) ? ui.target : null;
       const mainSel = tgt || autoId;
-      const helperOpts = sharedNow ? S.onDuty.filter(id => S.records[id] && id !== mainSel) : [];
+      const helperOpts = sharedNow ? S.onDuty.filter(id => S.records[id] && !S.records[id].left && id !== mainSel) : [];
       const helpersSel = (ui.helpers || []).filter(id => helperOpts.includes(id));
       const ready = ui.table && ui.size >= 1 && !isBlocked(ui.table);
       return `
@@ -1953,7 +2109,7 @@
     ${S.tables.length ? layoutGrid(S.tables, t => {
         const o = occupantOf(t.code);
         return o
-          ? `<button class="occ ${admin && pendingOf(o.item) ? 'pend' : ''}" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>${admin && pendingOf(o.item) ? '📣未通知' : '占位'}·${esc(wname(o.waiterId))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
+          ? `<button class="occ ${admin && pendingOf(o.item) ? 'pend' : ''}" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>${admin && pendingOf(o.item) ? '📣未通知' : '占位'}·${esc(wname(holderOf(o.item, o.waiterId)))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
           : isBlocked(t.code)
             ? `<button class="blk ${ui.table === t.code ? 'sel' : ''}" ${admin ? '' : 'disabled'} onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>暂停使用</small></button>`
             : `<button class="${ui.table === t.code ? 'sel' : ''} ${readyOf(t.code) ? 'rdy' : ''}" onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>/${t.cap}人${readyOf(t.code) ? ' · 备' + readyOf(t.code) : ''}</small></button>`;
@@ -1982,14 +2138,15 @@
     <h3>今日服务情况</h3>
     ${S.onDuty.map((id, i) => {
           const r = S.records[id];
-          return `<div class="w ${id === nid ? 'is-next' : ''}">
+          return `<div class="w ${id === nid ? 'is-next' : ''} ${r.left ? 'left' : ''}">
         <span class="badge">${i + 1}</span>
-        <div class="info"><b>${esc(wname(id))}</b> ${r.training ? '<span class="tag-train">Training</span>' : id === nid ? '<span class="chip">下一位</span>' : ''}
-          <div>${r.items.map(it => `<button class="chip editable ${it.shared ? 'share' : ''} ${it.released ? 'released' : ''}" title="${it.released ? '已释放' : '占位中'}" onclick="openEdit('${it.id}')">${helpersOf(it).length ? '<b class="rk">主</b>' : ''}${chipLabel(it)}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}</button>`).join('')
+        <div class="info"><b>${esc(wname(id))}</b> ${r.left ? `<span class="tag-left">已离岗 ${fmtTime(r.left).slice(0, 5)}</span>` : r.training ? '<span class="tag-train">Training</span>' : id === nid ? '<span class="chip">下一位</span>' : ''}${admin && S.started ? (r.left ? ` <button class="mini lv" onclick="openBack('${id}')">回岗</button>` : ` <button class="mini lv" onclick="openLeave('${id}')">离岗</button>`) : ''}
+          <div>${r.items.map(it => `<button class="chip editable ${it.shared ? 'share' : ''} ${it.released ? 'released' : ''}" title="${it.released ? '已释放' : '占位中'}" onclick="openEdit('${it.id}')">${helpersOf(it).length ? '<b class="rk">主</b>' : ''}${chipLabel(it)}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}${it.cover && !it.released && S.records[it.cover] ? ` <small>→ ${esc(wname(it.cover))}接手</small>` : ''}</button>`).join('')
+            + coveredBy(id).map(({ item: it, ownerId }) => `<button class="chip editable helper" title="占位中" onclick="openEdit('${it.id}')"><b class="rk">接</b>${chipLabel(it)} <small>原：${esc(wname(ownerId))}</small></button>`).join('')
             + helpedBy(id).map(({ item: it, ownerId }) => `<button class="chip editable helper ${it.released ? 'released' : ''}" title="${it.released ? '已释放' : '占位中'}" onclick="openEdit('${it.id}')"><b class="rk">辅</b>${chipLabel(it)} <small>主：${esc(wname(ownerId))}</small></button>`).join('')
             || '<span class="hint">暂无</span>'}</div>
         </div>
-        <div class="cnt">${r.training ? '<small style="color:#5f3dc4">不计人数</small>' : `${r.count}<small> 人</small>`} <span style="color:#555">${r.items.length}</span><small> 桌</small><div class="hint" style="font-size:12px;font-weight:600;color:${activeOf(id) ? '#c92a2a' : '#868e96'}">占位 ${activeOf(id)} 桌</div>${r.init ? `<div class="hint" style="font-size:12px;font-weight:400;color:#868e96">含初始 ${r.init} 人</div>` : ''}${sharedOf(id).length ? `<div class="hint" style="font-size:12px;font-weight:400;color:#1971c2">含共享 ${sharedOf(id).length} 桌</div>` : ''}</div>
+        <div class="cnt">${r.training ? '<small style="color:#5f3dc4">不计人数</small>' : `${r.count}<small> 人</small>`} <span style="color:#555">${r.items.length}</span><small> 桌</small><div class="hint" style="font-size:12px;font-weight:600;color:${activeOf(id) ? '#c92a2a' : '#868e96'}">占位 ${activeOf(id)} 桌</div>${r.init ? `<div class="hint" style="font-size:12px;font-weight:400;color:#868e96">含初始 ${r.init} 人</div>` : ''}${r.fill ? `<div class="hint" style="font-size:12px;font-weight:400;color:#868e96">含回岗补齐 ${r.fill} 人</div>` : ''}${sharedOf(id).length ? `<div class="hint" style="font-size:12px;font-weight:400;color:#1971c2">含共享 ${sharedOf(id).length} 桌</div>` : ''}</div>
       </div>`;
         }).join('')}
   </div>
