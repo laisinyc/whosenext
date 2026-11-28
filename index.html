@@ -926,6 +926,40 @@
       color: #9c5a00;
     }
 
+    /* 暂停使用（预订保留）的桌 */
+    .tables button.blk {
+      background: #e9ecef;
+      border: 1px dashed #868e96;
+      color: #868e96;
+    }
+
+    .tables button.blk.sel {
+      border: 2px solid var(--pri);
+      color: var(--pri);
+    }
+
+    .tables button.blk small {
+      color: #495057;
+      opacity: 1;
+      font-weight: 600;
+    }
+
+    .setbar .gap {
+      flex: 1;
+    }
+
+    .setbar button.pause {
+      border-color: #868e96;
+      color: #495057;
+      background: #f1f3f5;
+    }
+
+    .setbar button.resume {
+      border-color: #495057;
+      background: #495057;
+      color: #fff;
+    }
+
     .pendbar {
       border: 2px solid #f08c00;
       background: #fff9db;
@@ -1429,7 +1463,7 @@
     // 目标桌被其他客人占位时不能换过去（本条已释放则不占桌，不受限）
     function editConflict(c) {
       const f = findItem(ui.edit.id);
-      return f && !f.item.released && occupantOf(c, ui.edit.id);
+      return f && !f.item.released && (occupantOf(c, ui.edit.id) || isBlocked(c));
     }
     function editPick(i) { const c = editCodes()[i]; if (editConflict(c)) return; ui.edit.table = c; render(); }
     function editWaiter(id) { ui.edit.waiterId = id; ui.edit.helpers = (ui.edit.helpers || []).filter(h => h !== id); render(); }
@@ -1459,7 +1493,7 @@
     function saveEdit() {
       const e = ui.edit, t = S.tables.find(t => t.code === e.table);
       if (!e.size) return;
-      if (editConflict(e.table)) return alert(`${e.table} 已被占位，请先释放或选择其他桌`);
+      if (editConflict(e.table)) return alert(`${e.table} ${isBlocked(e.table) ? '已暂停使用' : '已被占位'}，请先${isBlocked(e.table) ? '恢复' : '释放'}或选择其他桌`);
       if (t && !calcShared(e.size, e.manual) && e.size > t.cap &&
         !confirm(`${t.code} 最多坐 ${t.cap} 人，当前 ${e.size} 人，仍要保存吗？`)) return;
       editEntry(e.id, e.table, e.size, e.manual, e.waiterId, e.helpers);
@@ -1486,7 +1520,7 @@
     ${layoutGrid(editCodes().map((c, i) => ({ code: c, i })), it => {
         const c = it.code, t = S.tables.find(t => t.code === c);
         const o = editConflict(c);
-        return `<button class="${e.table === c ? 'sel' : ''} ${o ? 'occ' : ''}" ${o ? 'disabled' : ''} onclick="editPick(${it.i})">${esc(c)}${o ? ' <small>占位</small>' : t ? ` <small>/${t.cap}人</small>` : ''}</button>`;
+        return `<button class="${e.table === c ? 'sel' : ''} ${o ? 'occ' : ''}" ${o ? 'disabled' : ''} onclick="editPick(${it.i})">${esc(c)}${o ? ` <small>${isBlocked(c) ? '暂停' : '占位'}</small>` : t ? ` <small>/${t.cap}人</small>` : ''}</button>`;
       })}
     <div class="lbl">客人人数</div>
     <div class="stepper">
@@ -1900,7 +1934,7 @@
       const mainSel = tgt || autoId;
       const helperOpts = sharedNow ? S.onDuty.filter(id => S.records[id] && id !== mainSel) : [];
       const helpersSel = (ui.helpers || []).filter(id => helperOpts.includes(id));
-      const ready = ui.table && ui.size >= 1;
+      const ready = ui.table && ui.size >= 1 && !isBlocked(ui.table);
       return `
   ${myCard()}
   ${pendingBar()}
@@ -1920,7 +1954,9 @@
         const o = occupantOf(t.code);
         return o
           ? `<button class="occ ${admin && pendingOf(o.item) ? 'pend' : ''}" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>${admin && pendingOf(o.item) ? '📣未通知' : '占位'}·${esc(wname(o.waiterId))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
-          : `<button class="${ui.table === t.code ? 'sel' : ''} ${readyOf(t.code) ? 'rdy' : ''}" onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>/${t.cap}人${readyOf(t.code) ? ' · 备' + readyOf(t.code) : ''}</small></button>`;
+          : isBlocked(t.code)
+            ? `<button class="blk ${ui.table === t.code ? 'sel' : ''}" ${admin ? '' : 'disabled'} onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>暂停使用</small></button>`
+            : `<button class="${ui.table === t.code ? 'sel' : ''} ${readyOf(t.code) ? 'rdy' : ''}" onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>/${t.cap}人${readyOf(t.code) ? ' · 备' + readyOf(t.code) : ''}</small></button>`;
       }) : '<div class="empty">请先到「配置」添加餐桌</div>'}
     ${readyBar()}
     <div class="label hint">客人人数</div>
@@ -2090,7 +2126,7 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
       }
       // 如果这次结束的是一个空的营业（比如误点了开始又结束），不要盖掉之前还能恢复的那份
       if (hadActivity || !restorable()) S.lastEnded = { at, ...snapshot };
-      S.started = false; S.records = {}; S.history = []; S.onDuty = []; S.initCounts = {}; S.trainees = {}; S.ready = {}; S.pending = {}; S.log = []; S.undoStack = []; S.redoStack = [];
+      S.started = false; S.records = {}; S.history = []; S.onDuty = []; S.initCounts = {}; S.trainees = {}; S.ready = {}; S.pending = {}; S.blocked = {}; S.log = []; S.undoStack = []; S.redoStack = [];
       save(); render();
     }
     function restoreDay() {
@@ -2118,6 +2154,7 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
   </div>`;
     }
     function pickTable(c) {   // 选桌后整页重绘，需保留「其他」输入框的内容
+      if (isBlocked(c) && !admin) return;
       ui.table = ui.table === c ? null : c;      // 再点一次已选中的桌：取消选择
       render();
     }
@@ -2125,12 +2162,26 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
        S.ready = { 桌号: 预备的餐具副数 }；餐桌按钮变淡绿并显示“备n”。
        点桌后在“预备餐具”一行选副数，再点一次相同的数字取消；这桌分配给客人后自动清除。前台和服务员都可以标记。 */
     const readyOf = code => (S.ready || {})[code] || 0;
+    /* ---------- 暂停使用（预订保留） ----------
+       S.blocked = { 桌号: true }：前台手动暂停某桌（比如留给预订的客人）。暂停的桌变灰、不能分配；
+       点这张桌（只有前台能点）→ “恢复使用”。结束营业时全部恢复。 */
+    const isBlocked = code => !!(S.blocked && S.blocked[code]);
+    function setBlocked(code, on) {
+      if (needAdmin()) return;
+      if (on && occupantOf(code)) return alert('该桌正在占位，请先释放');
+      S.blocked = S.blocked || {};
+      if (on) { S.blocked[code] = true; if (S.ready) delete S.ready[code]; } else delete S.blocked[code];
+      addLog('block', on ? `暂停使用 ${code}（预订保留）` : `恢复使用 ${code}`);
+      ui.table = null;
+      save(); render();
+    }
     function readyBar() {
       const t = ui.table && S.tables.find(x => x.code === ui.table);
       if (!t || occupantOf(t.code)) return '';
+      if (isBlocked(t.code)) return admin ? `<div class="setbar"><b>${esc(t.code)} 已暂停使用</b><span class="gap"></span><button class="resume" onclick="setBlocked('${esc(t.code)}', false)">恢复使用</button></div>` : '';
       const cur = readyOf(t.code);
       return `<div class="setbar"><b>${esc(t.code)} 预备餐具</b>${Array.from({ length: t.cap }, (_, i) => i + 1).map(n =>
-        `<button class="${cur === n ? 'on' : ''}" onclick="setReady('${esc(t.code)}', ${cur === n ? 0 : n})">${n}</button>`).join('')}<input class="num ${cur > t.cap ? 'on' : ''}" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="其他" value="${cur > t.cap ? cur : ''}" oninput="this.value = this.value.replace(/\\D/g, '')" onchange="commitReady('${esc(t.code)}', this.value)" onkeydown="if (event.key === 'Enter') this.blur()">${cur ? `<button onclick="setReady('${esc(t.code)}', 0)">清除</button>` : ''}</div>`;
+        `<button class="${cur === n ? 'on' : ''}" onclick="setReady('${esc(t.code)}', ${cur === n ? 0 : n})">${n}</button>`).join('')}<input class="num ${cur > t.cap ? 'on' : ''}" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" placeholder="其他" value="${cur > t.cap ? cur : ''}" oninput="this.value = this.value.replace(/\\D/g, '')" onchange="commitReady('${esc(t.code)}', this.value)" onkeydown="if (event.key === 'Enter') this.blur()">${cur ? `<button onclick="setReady('${esc(t.code)}', 0)">清除</button>` : ''}${admin ? `<span class="gap"></span><button class="pause" onclick="setBlocked('${esc(t.code)}', true)">暂停使用</button>` : ''}</div>`;
     }
     function commitReady(code, v) {           // 「其他」输入框：超过桌子容量时手动输入副数（回车或离开输入框时生效）
       const n = parseInt(v, 10), t = S.tables.find(x => x.code === code);
@@ -2169,10 +2220,11 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
       }
       document.querySelectorAll('.quick button').forEach(b => b.classList.remove('sel'));
       document.getElementById('sizeHint').innerHTML = sizeHintText();
-      document.getElementById('assignBtn').disabled = !(ui.table && ui.size >= 1);
+      document.getElementById('assignBtn').disabled = !(ui.table && ui.size >= 1 && !isBlocked(ui.table));
     }
     function doAssign() {
       if (occupantOf(ui.table)) { ui.table = null; render(); return alert('该桌已被占位，请先释放'); }
+      if (isBlocked(ui.table)) { ui.table = null; render(); return alert('该桌已暂停使用，请先恢复'); }
       const t = S.tables.find(t => t.code === ui.table);
       if (t && !ui.manual && ui.size > t.cap && ui.size <= SHARE_THRESHOLD &&
         !confirm(`${t.code} 最多坐 ${t.cap} 人，当前 ${ui.size} 人，仍要分配吗？`)) return;
