@@ -2153,7 +2153,7 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
     function pickTarget(id) { ui.target = id; ui.helpers = (ui.helpers || []).filter(h => h !== id); render(); }
     function pickHelper(id) { const h = ui.helpers || (ui.helpers = []), i = h.indexOf(id); if (i >= 0) h.splice(i, 1); else h.push(id); render(); }
     function toggleManual(on) { ui.manual = on; render(); }
-    function pickSize(n) { ui.size = n; ui.custom = ''; render(); }
+    function pickSize(n) { ui.size = ui.size === n && !ui.custom ? null : n; ui.custom = ''; render(); }     // 再点一次已选中的人数：取消选择
     // 「其他」输入框：只改局部元素，不整页重绘，所以不会丢焦点或清空输入
     function typeSize(inp) {
       const digits = inp.value.replace(/\D/g, '');
