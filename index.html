@@ -228,6 +228,17 @@
       border: 1px dashed #748ffc;
     }
 
+    /* 离岗转手的桌：粉色，和共享桌（蓝）、辅助（靛蓝）区分 */
+    .chip.cover {
+      background: #fff0f6;
+      color: #c2255c;
+      border: 1px dashed #f783ac;
+    }
+
+    .chip.cover b.rk, .chip.cover.helper b.rk {
+      background: #d6336c;
+    }
+
     b.rk {
       display: inline-block;
       margin-right: 4px;
@@ -919,7 +930,7 @@
       opacity: .9;
     }
 
-    /* 已分配、但前台还没通知服务员 */
+    /* 已分配、但服务员还没确认 */
     .tables button.occ.pend {
       background: #fff3bf;
       border-color: #f08c00;
@@ -1326,7 +1337,7 @@
       const hs = item.shared ? [...new Set(helpers || [])].filter(h => h !== id && S.records[h]) : [];
       if (hs.length) item.helpers = hs;
       r.items.push(item);
-      (S.pending = S.pending || {})[item.id] = true;           // 还没通知服务员：前台点“已通知”才解除
+      (S.pending = S.pending || {})[item.id] = true;           // 还没通知服务员：前台点“已确认”才解除
       if (S.ready) delete S.ready[table];                      // 客人入座，餐具标记作废
       S.history.push({ id: item.id, waiterId: id, time: Date.now() });
       recount();
@@ -1386,9 +1397,9 @@
       }
       return null;
     }
-    /* ---------- 待通知 ----------
-       S.pending = { 分配条目id: true }：新分配（或改了桌号 / 人数 / 服务员）后标记“未通知服务员”，
-       前台口头 / 当面通知后手动点“已通知”解除，防止忙的时候忘记。只对前台显示。 */
+    /* ---------- 待确认（服务员有没有确认收到新分配） ----------
+       S.pending = { 分配条目id: true }：新分配（或改了桌号 / 人数 / 服务员）后标记“待服务员确认”，
+       前台口头 / 当面通知、服务员确认后手动点“已确认”解除，防止忙的时候忘记。只对前台显示。 */
     const pendingOf = it => !!(S.pending && S.pending[it.id]) && !it.released;
     const pendingItems = () => S.onDuty.flatMap(wid => (S.records[wid] ? S.records[wid].items : []).filter(pendingOf).map(it => ({ it, wid })))
       .sort((a, b) => a.it.t - b.it.t);
@@ -1406,14 +1417,14 @@
       if (!admin) return '';
       const list = pendingItems();
       if (!list.length) return '';
-      return `<div class="card pendbar"><h3>📣 待通知服务员（${list.length}）${list.length > 1 ? '<button class="pall" onclick="ackAll()">全部已通知</button>' : ''}</h3>
-    ${list.map(({ it, wid }) => `<div class="prow"><span><b>${esc(it.table)}</b> · ${it.shared ? '共享桌' : it.size + '人'} → <b>${esc(wname(holderOf(it, wid)))}</b>${holderOf(it, wid) !== wid ? `<small>（接手，原：${esc(wname(wid))}）</small>` : ''}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}</span><button onclick="ackNotify('${it.id}')">已通知</button></div>`).join('')}
+      return `<div class="card pendbar"><h3>📣 待服务员确认（${list.length}）${list.length > 1 ? '<button class="pall" onclick="ackAll()">全部已确认</button>' : ''}</h3>
+    ${list.map(({ it, wid }) => `<div class="prow"><span><b>${esc(it.table)}</b> · ${it.shared ? '共享桌' : it.size + '人'} → <b>${esc(wname(holderOf(it, wid)))}</b>${holderOf(it, wid) !== wid ? `<small>（接手，原：${esc(wname(wid))}）</small>` : ''}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}</span><button onclick="ackNotify('${it.id}')">已确认</button></div>`).join('')}
   </div>`;
     }
     /* ---------- 离岗 / 回岗 ----------
        服务员有事先走：前台在“今日服务情况”点“离岗”，records[id].left = 离岗时间。离岗的人变灰，不参与排序 /
        共享桌轮转，也选不到；已服务的人数和桌数保留。他名下还在占位的桌要交给别人接手（item.cover = 接手的服务员），
-       人数仍记在原服务员名下，只是由接手的人负责（并提醒前台去通知 TA）。
+       人数仍记在原服务员名下，只是由接手的人负责（并列入“待服务员确认”）。
        回岗：前台选起始人数——拉平到当前在岗最低（默认）/ 保持原数 / 自定义；补的部分记在 records[id].fill（含回岗补齐），
        不改真实服务人数。回岗过的人在人数并列时排在最后（records[id].returned）。 */
     const leaveTargets = id => S.onDuty.filter(x => x !== id && S.records[x] && !S.records[x].training && !S.records[x].left);
@@ -1448,7 +1459,7 @@
       pushUndo(`${wname(id)} 离岗`);
       held.forEach(({ item, ownerId }) => {
         if (to === ownerId) delete item.cover; else item.cover = to;
-        (S.pending = S.pending || {})[item.id] = true;               // 接手的人还不知道：提醒前台通知
+        (S.pending = S.pending || {})[item.id] = true;               // 接手的人还没确认：列入待确认
       });
       for (const wid in S.records) S.records[wid].items.forEach(it => {   // 他不再做辅助
         if (!it.released && it.helpers) { it.helpers = it.helpers.filter(h => h !== id); if (!it.helpers.length) delete it.helpers; }
@@ -1516,7 +1527,7 @@
     ${held.length ? `<div class="lbl">还有 ${held.length} 桌占位中，交给谁接手？</div>
     <div>${held.map(({ item, ownerId }) => `<b>${esc(item.table)}</b> ${item.shared ? '共享桌' : item.size + '人'}${ownerId !== id ? `<small>（原：${esc(wname(ownerId))}）</small>` : ''}`).join('、')}</div>
     <div class="quick targets">${ts.map(t => `<button class="${L.to === t ? 'sel' : ''}" onclick="leaveTo('${t}')">${esc(wname(t))}</button>`).join('')}</div>
-    <div class="hint">人数仍记在原服务员名下，只是由接手的人负责这些桌；会在顶部提醒你去通知 TA。</div>` : '<div class="hint" style="margin-top:8px">他名下没有占位中的桌。</div>'}
+    <div class="hint">人数仍记在原服务员名下，只是由接手的人负责这些桌；会在顶部列入“待服务员确认”。</div>` : '<div class="hint" style="margin-top:8px">他名下没有占位中的桌。</div>'}
     <div class="actions"><button class="btn gray" onclick="closeLeave()">取消</button><button class="btn" onclick="doLeave()">确认离岗</button></div>
   </div></div>`;
     }
@@ -1565,7 +1576,7 @@
     <div class="hint">${helpersOf(it).length ? '主服务员' : '服务员'}：<b>${esc(wname(holderOf(it, f.waiterId)))}</b>${holderOf(it, f.waiterId) !== f.waiterId ? `（接手，原：${esc(wname(f.waiterId))}）` : ''}${helpersOf(it).length ? `　辅助：<b>${esc(helperNames(it))}</b>` : ''}</div>
     <div class="lbl">入座信息</div>
     <div>${it.shared ? `${shareLabel(it)} ${it.size} 人（不计人数）` : `${it.size} 人`} · 入座 ${fmtTime(it.t)}</div>
-    ${admin && pendingOf(it) ? `<div class="hint" style="margin-top:10px;color:#9c5a00;font-weight:600">📣 还没通知服务员 <button class="mini" style="color:#9c5a00" onclick="ackNotify('${it.id}'); closeRelease()">已通知</button></div>` : ''}
+    ${admin && pendingOf(it) ? `<div class="hint" style="margin-top:10px;color:#9c5a00;font-weight:600">📣 服务员还没确认 <button class="mini" style="color:#9c5a00" onclick="ackNotify('${it.id}'); closeRelease()">已确认</button></div>` : ''}
     <div class="hint" style="margin-top:10px">释放后该桌可重新分配；已记录的服务人数和桌数不会改变。</div>
     <div class="actions">
       <button class="btn gray" onclick="closeRelease()">取消</button>
@@ -2109,7 +2120,7 @@
     ${S.tables.length ? layoutGrid(S.tables, t => {
         const o = occupantOf(t.code);
         return o
-          ? `<button class="occ ${admin && pendingOf(o.item) ? 'pend' : ''}" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>${admin && pendingOf(o.item) ? '📣未通知' : '占位'}·${esc(wname(holderOf(o.item, o.waiterId)))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
+          ? `<button class="occ ${admin && pendingOf(o.item) ? 'pend' : ''}" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>${admin && pendingOf(o.item) ? '📣待确认' : '占位'}·${esc(wname(holderOf(o.item, o.waiterId)))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
           : isBlocked(t.code)
             ? `<button class="blk ${ui.table === t.code ? 'sel' : ''}" ${admin ? '' : 'disabled'} onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>暂停使用</small></button>`
             : `<button class="${ui.table === t.code ? 'sel' : ''} ${readyOf(t.code) ? 'rdy' : ''}" onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>/${t.cap}人${readyOf(t.code) ? ' · 备' + readyOf(t.code) : ''}</small></button>`;
@@ -2141,8 +2152,8 @@
           return `<div class="w ${id === nid ? 'is-next' : ''} ${r.left ? 'left' : ''}">
         <span class="badge">${i + 1}</span>
         <div class="info"><b>${esc(wname(id))}</b> ${r.left ? `<span class="tag-left">已离岗 ${fmtTime(r.left).slice(0, 5)}</span>` : r.training ? '<span class="tag-train">Training</span>' : id === nid ? '<span class="chip">下一位</span>' : ''}${admin && S.started ? (r.left ? ` <button class="mini lv" onclick="openBack('${id}')">回岗</button>` : ` <button class="mini lv" onclick="openLeave('${id}')">离岗</button>`) : ''}
-          <div>${r.items.map(it => `<button class="chip editable ${it.shared ? 'share' : ''} ${it.released ? 'released' : ''}" title="${it.released ? '已释放' : '占位中'}" onclick="openEdit('${it.id}')">${helpersOf(it).length ? '<b class="rk">主</b>' : ''}${chipLabel(it)}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}${it.cover && !it.released && S.records[it.cover] ? ` <small>→ ${esc(wname(it.cover))}接手</small>` : ''}</button>`).join('')
-            + coveredBy(id).map(({ item: it, ownerId }) => `<button class="chip editable helper" title="占位中" onclick="openEdit('${it.id}')"><b class="rk">接</b>${chipLabel(it)} <small>原：${esc(wname(ownerId))}</small></button>`).join('')
+          <div>${r.items.map(it => `<button class="chip editable ${it.cover && !it.released && S.records[it.cover] ? 'cover' : it.shared ? 'share' : ''} ${it.released ? 'released' : ''}" title="${it.released ? '已释放' : '占位中'}" onclick="openEdit('${it.id}')">${helpersOf(it).length ? '<b class="rk">主</b>' : ''}${chipLabel(it)}${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}${it.cover && !it.released && S.records[it.cover] ? ` <small>→ ${esc(wname(it.cover))}接手</small>` : ''}</button>`).join('')
+            + coveredBy(id).map(({ item: it, ownerId }) => `<button class="chip editable cover" title="占位中" onclick="openEdit('${it.id}')"><b class="rk">接</b>${chipLabel(it)} <small>原：${esc(wname(ownerId))}</small></button>`).join('')
             + helpedBy(id).map(({ item: it, ownerId }) => `<button class="chip editable helper ${it.released ? 'released' : ''}" title="${it.released ? '已释放' : '占位中'}" onclick="openEdit('${it.id}')"><b class="rk">辅</b>${chipLabel(it)} <small>主：${esc(wname(ownerId))}</small></button>`).join('')
             || '<span class="hint">暂无</span>'}</div>
         </div>
