@@ -919,6 +919,53 @@
       opacity: .9;
     }
 
+    /* 已分配、但前台还没通知服务员 */
+    .tables button.occ.pend {
+      background: #fff3bf;
+      border-color: #f08c00;
+      color: #9c5a00;
+    }
+
+    .pendbar {
+      border: 2px solid #f08c00;
+      background: #fff9db;
+    }
+
+    .pendbar h3 {
+      margin: 0 0 8px;
+      color: #9c5a00;
+    }
+
+    .pendbar .prow {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 0;
+      border-top: 1px dashed #f3d27a;
+    }
+
+    .pendbar .prow span {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .pendbar .prow button, .pendbar .pall {
+      padding: 7px 12px;
+      border: 0;
+      border-radius: 8px;
+      background: #f08c00;
+      color: #fff;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+
+    .pendbar .pall {
+      background: #fff;
+      color: #9c5a00;
+      border: 1px solid #f08c00;
+      float: right;
+    }
+
     .tables button:disabled {
       opacity: .45;
     }
@@ -1218,6 +1265,7 @@
       const hs = item.shared ? [...new Set(helpers || [])].filter(h => h !== id && S.records[h]) : [];
       if (hs.length) item.helpers = hs;
       r.items.push(item);
+      (S.pending = S.pending || {})[item.id] = true;           // 还没通知服务员：前台点“已通知”才解除
       if (S.ready) delete S.ready[table];                      // 客人入座，餐具标记作废
       S.history.push({ id: item.id, waiterId: id, time: Date.now() });
       recount();
@@ -1243,7 +1291,7 @@
     function editEntry(id, table, size, manual, newWaiter, helpers) {
       const f = findItem(id);
       if (!f) return;
-      const before = f.r.count, old = descItem(f.item);
+      const before = f.r.count, old = descItem(f.item), oldTable = f.item.table, oldSize = f.item.size;
       pushUndo(`修改 ${wname(f.waiterId)} 的 ${old}`);
       f.item.table = table; f.item.size = size; f.item.shared = calcShared(size, manual);
       if (manual) f.item.manual = true; else delete f.item.manual;
@@ -1261,6 +1309,7 @@
       else if (!f.item.shared) { delete f.item.helpers; delete f.item.auto; }
       else if (f.item.helpers) f.item.helpers = f.item.helpers.filter(h => h !== mainId);     // 新主服务员原来是辅助时，不再重复
       const newHs = helperNames(f.item);
+      if (oldTable !== table || oldSize !== size || moved) (S.pending = S.pending || {})[id] = true;      // 桌号 / 人数 / 服务员变了，需要重新通知
       const hsLog = oldHs !== newHs ? `；辅助服务员：${oldHs || '无'} → ${newHs || '无'}` : '';
       recount();
       addLog('edit', `修改：${wname(f.waiterId)} 的 ${old} → ${descItem(f.item)}${moved ? moved : `（${before} → ${f.r.count} 人）`}${hsLog}；下一位：${wname(nextWaiter())}`, true);
@@ -1275,6 +1324,30 @@
         if (item) return { waiterId: wid, item, r: S.records[wid] };
       }
       return null;
+    }
+    /* ---------- 待通知 ----------
+       S.pending = { 分配条目id: true }：新分配（或改了桌号 / 人数 / 服务员）后标记“未通知服务员”，
+       前台口头 / 当面通知后手动点“已通知”解除，防止忙的时候忘记。只对前台显示。 */
+    const pendingOf = it => !!(S.pending && S.pending[it.id]) && !it.released;
+    const pendingItems = () => S.onDuty.flatMap(wid => (S.records[wid] ? S.records[wid].items : []).filter(pendingOf).map(it => ({ it, wid })))
+      .sort((a, b) => a.it.t - b.it.t);
+    function ackNotify(id) {
+      if (needAdmin()) return;
+      if (S.pending) delete S.pending[id];
+      save(); render();
+    }
+    function ackAll() {
+      if (needAdmin()) return;
+      S.pending = {};
+      save(); render();
+    }
+    function pendingBar() {
+      if (!admin) return '';
+      const list = pendingItems();
+      if (!list.length) return '';
+      return `<div class="card pendbar"><h3>📣 待通知服务员（${list.length}）${list.length > 1 ? '<button class="pall" onclick="ackAll()">全部已通知</button>' : ''}</h3>
+    ${list.map(({ it, wid }) => `<div class="prow"><span><b>${esc(it.table)}</b> · ${it.shared ? '共享桌' : it.size + '人'} → <b>${esc(wname(wid))}</b>${helpersOf(it).length ? ` <small>辅：${esc(helperNames(it))}</small>` : ''}</span><button onclick="ackNotify('${it.id}')">已通知</button></div>`).join('')}
+  </div>`;
     }
     function openRelease(code) { ui.release = code; render(); }
     function closeRelease() { ui.release = null; render(); }
@@ -1304,6 +1377,7 @@
     <div class="hint">${helpersOf(it).length ? '主服务员' : '服务员'}：<b>${esc(wname(f.waiterId))}</b>${helpersOf(it).length ? `　辅助：<b>${esc(helperNames(it))}</b>` : ''}</div>
     <div class="lbl">入座信息</div>
     <div>${it.shared ? `${shareLabel(it)} ${it.size} 人（不计人数）` : `${it.size} 人`} · 入座 ${fmtTime(it.t)}</div>
+    ${admin && pendingOf(it) ? `<div class="hint" style="margin-top:10px;color:#9c5a00;font-weight:600">📣 还没通知服务员 <button class="mini" style="color:#9c5a00" onclick="ackNotify('${it.id}'); closeRelease()">已通知</button></div>` : ''}
     <div class="hint" style="margin-top:10px">释放后该桌可重新分配；已记录的服务人数和桌数不会改变。</div>
     <div class="actions">
       <button class="btn gray" onclick="closeRelease()">取消</button>
@@ -1829,6 +1903,7 @@
       const ready = ui.table && ui.size >= 1;
       return `
   ${myCard()}
+  ${pendingBar()}
   <div class="card next">
     <div class="label">下一位服务员</div>
     <div class="name">${esc(wname(nid))}</div>
@@ -1844,7 +1919,7 @@
     ${S.tables.length ? layoutGrid(S.tables, t => {
         const o = occupantOf(t.code);
         return o
-          ? `<button class="occ" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>占位·${esc(wname(o.waiterId))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
+          ? `<button class="occ ${admin && pendingOf(o.item) ? 'pend' : ''}" onclick="openRelease('${esc(t.code)}')">${esc(t.code)} <small>${admin && pendingOf(o.item) ? '📣未通知' : '占位'}·${esc(wname(o.waiterId))}${helpersOf(o.item).length ? '+' + helpersOf(o.item).length + '辅' : ''}·${o.item.size}人</small></button>`
           : `<button class="${ui.table === t.code ? 'sel' : ''} ${readyOf(t.code) ? 'rdy' : ''}" onclick="pickTable('${esc(t.code)}')">${esc(t.code)} <small>/${t.cap}人${readyOf(t.code) ? ' · 备' + readyOf(t.code) : ''}</small></button>`;
       }) : '<div class="empty">请先到「配置」添加餐桌</div>'}
     ${readyBar()}
@@ -2015,7 +2090,7 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
       }
       // 如果这次结束的是一个空的营业（比如误点了开始又结束），不要盖掉之前还能恢复的那份
       if (hadActivity || !restorable()) S.lastEnded = { at, ...snapshot };
-      S.started = false; S.records = {}; S.history = []; S.onDuty = []; S.initCounts = {}; S.trainees = {}; S.ready = {}; S.log = []; S.undoStack = []; S.redoStack = [];
+      S.started = false; S.records = {}; S.history = []; S.onDuty = []; S.initCounts = {}; S.trainees = {}; S.ready = {}; S.pending = {}; S.log = []; S.undoStack = []; S.redoStack = [];
       save(); render();
     }
     function restoreDay() {
