@@ -2139,10 +2139,11 @@ ${SHIFT_NAME.evening}（${shiftRange('evening')}）：${summary(inShift('evening
     }
     function setReady(code, n) {
       const before = readyOf(code);
-      if (before === n) return;
+      if (before === n) { ui.table = null; return render(); }
       S.ready = S.ready || {};
       if (n > 0) S.ready[code] = n; else delete S.ready[code];
       addLog('ready', n > 0 ? `${code} 预备 ${n} 副餐具（ready for ${n}）` : `${code} 取消餐具标记（原 ${before} 副）`);
+      ui.table = null;                       // 标记完自动取消选中，前台不用再点一次取消
       save(); render();
     }
     function sizeHintText() {
