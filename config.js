@@ -16,8 +16,8 @@ window.WHOSENEXT_CONFIG = {
     "Jing",
     "Dora",
     "Wenjie",
+    "Miya",
     "Ge",
-    "Jennifer",
   ],
 
   // 餐桌：code = 桌号/代号，cap = 最多可坐人数
@@ -80,7 +80,7 @@ window.WHOSENEXT_CONFIG = {
 
   // Training 选项：只有这里列出的服务员（写名字，要和上面 waiters 里的一致）才会在「今日上岗」里出现“Training”勾选框。
   // 勾选后该服务员不参与排序和计数，只能由前台手动指派桌次。留空 [] 或删掉整项 = 不显示这个选项。
-  trainingWaiters: ["Jennifer"],
+  trainingWaiters: ["Miya"],
 
   // 共享桌阈值：客人人数 大于 该值 时为共享桌（只记桌号，不计人数）
   shareThreshold: 7,
@@ -90,7 +90,7 @@ window.WHOSENEXT_CONFIG = {
   enableLog: false,
 
   // 日志里记录操作人的 IP 和大致位置（城市级别，通过 ipwho.is 查询）。不需要就改成 false
-  logClientIp: true,
+  logClientIp: false,
 
   // 晚班开始时间（24 小时制 "时:分"）。当天记录按时间自动分成 上午班 / 晚班 两部分
   eveningStart: "16:30",
